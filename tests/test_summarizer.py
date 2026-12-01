@@ -97,16 +97,18 @@ class FakeModels:
 
     async def generate_content(self, **kwargs):
         self.calls += 1
+        self.requests = getattr(self, "requests", []) + [kwargs]
         outcome = self.outcomes.pop(0)
         if isinstance(outcome, BaseException):
             raise outcome
         return SimpleNamespace(text=outcome)
 
 
-def make_summarizer(outcomes):
+def make_summarizer(outcomes, **kwargs):
     models = FakeModels(outcomes)
     client = SimpleNamespace(aio=SimpleNamespace(models=models))
-    return GeminiSummarizer("k", client=client, backoff_base_seconds=0, max_attempts=3, timeout_seconds=5), models
+    kwargs = {"backoff_base_seconds": 0, "max_attempts": 3, "timeout_seconds": 5, **kwargs}
+    return GeminiSummarizer("k", client=client, **kwargs), models
 
 
 GOOD = json.dumps({"topics": [{"category": "war", "headline": "H", "summary": "S", "source_id": 1}]})
@@ -133,10 +135,35 @@ async def test_gemini_gives_up_after_max_attempts():
 
 
 async def test_gemini_does_not_retry_client_errors():
-    s, models = make_summarizer([genai_errors.ClientError(400, {"error": {"message": "bad"}})])
+    s, models = make_summarizer([genai_errors.ClientError(400, {"error": {"message": "bad"}})], fallback_model=None)
     with pytest.raises(SummarizationError):
         await s.generate_topics([item(1)], ALL, 24)
     assert models.calls == 1
+
+
+async def test_gemini_drops_a_model_with_client_error_and_retries_the_other(caplog):
+    # Production 2026-12-01: primary timed out (504), the fallback model answered 404, and the
+    # request gave up silently. Now the 404 is logged and the primary gets another attempt.
+    s, models = make_summarizer([
+        genai_errors.ServerError(504, {"error": {"message": "Deadline expired"}}),
+        genai_errors.ClientError(404, {"error": {"message": "model not found"}}),
+        GOOD,
+    ])
+    with caplog.at_level("WARNING"):
+        assert len(await s.generate_topics([item(1)], ALL, 24)) == 1
+    assert [r["model"] for r in models.requests] == ["gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-3.5-flash"]
+    assert "failed permanently: 404 model not found" in caplog.text
+
+
+async def test_gemini_thinking_level_is_sent_and_dropped_after_400():
+    s, models = make_summarizer(
+        [genai_errors.ClientError(400, {"error": {"message": "thinking_level not supported"}}), GOOD],
+        thinking_level="low",
+        fallback_model=None,
+    )
+    assert len(await s.generate_topics([item(1)], ALL, 24)) == 1
+    first, second = (r["config"].thinking_config for r in models.requests)
+    assert first.thinking_level == "LOW" and second is None
 
 
 async def test_gemini_timeout_is_retried():
@@ -274,7 +301,10 @@ def test_empty_fallback_model_env_means_none(monkeypatch):
 
     s_default = Settings(bot_token="1:T", gemini_api_key="k", _env_file=None)
     assert s_default.gemini_fallback_model == "gemini-flash-lite-latest"
-    assert s_default.gemini_timeout_seconds == 25
+    assert s_default.gemini_timeout_seconds == 60  # also Google's server-side deadline
+    assert s_default.gemini_thinking_level == "low"
+    monkeypatch.setenv("GEMINI_THINKING_LEVEL", "")
+    assert Settings(bot_token="1:T", gemini_api_key="k", _env_file=None).gemini_thinking_level is None
 
     monkeypatch.setenv("GEMINI_FALLBACK_MODEL", "")
     s = Settings(bot_token="1:T", gemini_api_key="k", _env_file=None)

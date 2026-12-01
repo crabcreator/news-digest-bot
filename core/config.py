@@ -66,8 +66,11 @@ class Settings(BaseSettings):
         ]
     )
     # Gemini request handling
-    gemini_timeout_seconds: int = Field(25, ge=5)
+    # Also the server-side deadline (X-Server-Timeout): a digest generation routinely needs >25 s.
+    gemini_timeout_seconds: int = Field(60, ge=5)
     gemini_max_attempts: int = Field(3, ge=1)
+    # Gemini 3.5+ thinking depth; lower is faster. Empty disables it (model default).
+    gemini_thinking_level: Literal["minimal", "low", "medium", "high"] | None = "low"
 
     admin_ids: list[int] | str = Field(default_factory=list)
 
@@ -87,6 +90,11 @@ class Settings(BaseSettings):
         if isinstance(value, (list, tuple)):
             return [int(x) for x in value]
         return []
+
+    @field_validator("gemini_thinking_level", mode="before")
+    @classmethod
+    def _empty_thinking_is_none(cls, value: str | None) -> str | None:
+        return value.lower() if value else None
 
     @field_validator("gemini_fallback_model", mode="before")
     @classmethod

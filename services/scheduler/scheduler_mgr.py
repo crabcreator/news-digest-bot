@@ -12,6 +12,7 @@ from services.scheduler.jobs import (
     check_and_send_scheduled_digests,
     cleanup_old_data,
     fetch_and_store_rss_news,
+    pregenerate_scheduled_digests,
 )
 from services.summarizer.gemini_client import GeminiSummarizer
 
@@ -46,6 +47,18 @@ def create_scheduler(
         minute="*",
         args=[bot, session_factory, summarizer],
         id="send_digests",
+        # Each run serves only the users due in its own minute, so runs may overlap: a slow minute
+        # (Gemini retries on a cache miss) must not make the next minute's users be skipped.
+        max_instances=3,
+        coalesce=True,
+        misfire_grace_time=30,
+    )
+    scheduler.add_job(
+        pregenerate_scheduled_digests,
+        trigger="cron",
+        minute="*",
+        args=[session_factory, summarizer],
+        id="pregenerate_digests",
         max_instances=1,
         coalesce=True,
         misfire_grace_time=30,

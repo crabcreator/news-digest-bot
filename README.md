@@ -67,7 +67,8 @@ cp .env.example .env
 | `GEMINI_API_KEY` | **Yes** | Google Gemini API key from [Google AI Studio](https://aistudio.google.com/) | — |
 | `GEMINI_MODEL` | No | Primary Gemini model for summarization | `gemini-3.5-flash` |
 | `GEMINI_FALLBACK_MODEL` | No | Failover model used when primary is overloaded (503/504) | `gemini-flash-lite-latest` |
-| `GEMINI_TIMEOUT_SECONDS`| No | Timeout per generation attempt (seconds) | `25` |
+| `GEMINI_TIMEOUT_SECONDS`| No | Timeout per generation attempt (seconds); also sent to Google as the server-side deadline | `60` |
+| `GEMINI_THINKING_LEVEL` | No | Thinking depth for Gemini 3.5+: `minimal`, `low`, `medium`, `high`; empty = model default | `low` |
 | `DATABASE_URL` | No | SQLite database URL with async driver | `sqlite+aiosqlite:///./data/news_bot.db` |
 | `LOG_LEVEL` | No | Logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`) | `INFO` |
 | `FETCH_INTERVAL_MINUTES`| No | Periodic RSS fetch interval in minutes | `60` |
