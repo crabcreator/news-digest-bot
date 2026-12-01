@@ -13,9 +13,13 @@ logger = logging.getLogger(__name__)
 MAX_SUMMARY_CHARS = 700
 MIN_USEFUL_CHARS = 150  # feed snippets shorter than this are considered truncated
 MAX_PARAGRAPHS = 3
-MAX_ARTICLE_BYTES = 2 * 1024 * 1024  # 2 MB limit for article page download
+# Article text sits near the top of the page; the rest is mostly scripts and markup. trafilatura's lxml
+# tree is several times the HTML size, so this cap bounds peak memory during ingestion.
+MAX_ARTICLE_BYTES = 512 * 1024
 
 _TAG_RE = re.compile(r"<[^>]+>")
+_DROP_BLOCK_RE = re.compile(r"<(script|style|noscript)\b.*?</\1\s*>|<!--.*?-->", re.IGNORECASE | re.DOTALL)
+_BREAK_TAG_RE = re.compile(r"<(?:br|hr)\b[^>]*>|</(?:p|div|li|h[1-6]|blockquote|tr)\s*>", re.IGNORECASE)
 _WS_RE = re.compile(r"[ \t\r\f\v\u00a0]+")
 
 
@@ -39,20 +43,19 @@ def truncate_paragraphs(text: str, max_paragraphs: int = MAX_PARAGRAPHS, max_cha
 
 
 def extract_from_html_snippet(html: str | None) -> str:
-    """Clean the HTML fragment that comes with the feed entry (summary/content)."""
+    """Clean the HTML fragment that comes with the feed entry (summary/content).
+
+    Feed snippets are short fragments without page boilerplate, so plain tag stripping is enough;
+    trafilatura is reserved for full article pages (see `extract_from_page_html`).
+    """
     if not html:
         return ""
-    extracted = None
-    if "<" in html:
-        try:
-            extracted = trafilatura.extract(
-                f"<html><body>{html}</body></html>", include_comments=False, include_tables=False, favor_recall=True
-            )
-        except Exception:  # noqa: BLE001 - extraction must never break ingestion
-            logger.debug("trafilatura failed on snippet", exc_info=True)
-    if not extracted:
-        extracted = _TAG_RE.sub(" ", unescape(html))
-    return truncate_paragraphs(clean_text(extracted))
+    text = _DROP_BLOCK_RE.sub(" ", html)
+    text = _BREAK_TAG_RE.sub("\n", text)
+    text = unescape(_TAG_RE.sub("", text))
+    # Some feeds double-escape their HTML ("&lt;p&gt;"), which only becomes markup after unescaping.
+    text = _TAG_RE.sub("", text)
+    return truncate_paragraphs(clean_text(text))
 
 
 def extract_from_page_html(page_html: str, url: str | None = None) -> str:
@@ -89,7 +92,7 @@ async def fetch_article_text(session: aiohttp.ClientSession, url: str) -> str:
 
 async def build_summary(session: aiohttp.ClientSession, url: str, snippet_html: str | None) -> str:
     """Feed snippet if it is long enough, otherwise try to enrich it from the article page."""
-    snippet = await asyncio.to_thread(extract_from_html_snippet, snippet_html)
+    snippet = extract_from_html_snippet(snippet_html)
     if len(snippet) >= MIN_USEFUL_CHARS:
         return snippet
     full = await fetch_article_text(session, url)

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 from calendar import timegm
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -24,8 +25,32 @@ logger = logging.getLogger(__name__)
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 MAX_FEED_BYTES = 5 * 1024 * 1024
 FEED_FETCH_CONCURRENCY = 6
-ENRICH_CONCURRENCY = 5
+ENRICH_CONCURRENCY = 3  # each slot may hold an article page plus its lxml tree
 INGEST_BATCH_SIZE = 25
+
+# Entity declarations can only live in the DTD, i.e. in the prolog before the first element.
+_FIRST_ELEMENT_RE = re.compile(rb"<[A-Za-z_]")
+_ENTITY_DECL_RE = re.compile(rb"<!\s*ENTITY", re.IGNORECASE)
+
+
+def declares_xml_entities(content: bytes) -> bool:
+    """Whether the document declares XML entities (XXE, billion laughs), like defusedxml forbids.
+
+    Only the prolog is scanned, so this is cheap compared with building a full defusedxml tree that
+    feedparser would then parse a second time. Multi-byte encodings (UTF-16/32, rare for feeds) can't
+    be scanned as bytes and go through the full defusedxml check instead.
+    """
+    if b"\x00" in content[:4]:
+        try:
+            SafeET.fromstring(content)
+        except DefusedXmlException:
+            return True
+        except SafeET.ParseError:
+            pass  # malformed but not malicious: feedparser is tolerant, let it try
+        return False
+    first_element = _FIRST_ELEMENT_RE.search(content)
+    prolog = content[: first_element.start()] if first_element else content
+    return _ENTITY_DECL_RE.search(prolog) is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,14 +128,9 @@ def entry_published_utc(entry: feedparser.FeedParserDict) -> datetime:
 
 def parse_feed_bytes(content: bytes, source: FeedSource) -> list[RawEntry]:
     """Validate XML safely (defusedxml), then parse with feedparser."""
-    try:
-        SafeET.fromstring(content)
-    except DefusedXmlException:
+    if declares_xml_entities(content):
         logger.warning("Rejected unsafe XML from %s", source.name)
         return []
-    except SafeET.ParseError:
-        # Malformed but not malicious: feedparser is tolerant, let it try.
-        logger.debug("Strict XML parse failed for %s; falling back to lenient parsing", source.name)
 
     parsed = feedparser.parse(content)
     entries: list[RawEntry] = []
@@ -199,7 +219,7 @@ async def ingest_feeds(
                 async with semaphore:
                     summary = await build_summary(http, entry.url, entry.snippet_html)
             else:
-                summary = await asyncio.to_thread(extract_from_html_snippet, entry.snippet_html)
+                summary = extract_from_html_snippet(entry.snippet_html)
             category = entry.default_category or infer_category(entry.title, summary, entry.tags)
             return NewsItemData(
                 url=entry.url,
