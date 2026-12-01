@@ -34,11 +34,36 @@ def test_parse_feed_rejects_xxe():
     assert parse_feed_bytes(XXE, SRC) == []
 
 
+def test_entity_check_rejects_dtd_entities_only():
+    from services.fetcher.rss_client import declares_xml_entities
+
+    laughs = b'<?xml version="1.0"?>\n<!DOCTYPE r [\n  <!entity a "aaaa">\n]>\n<rss><channel/></rss>'
+    assert declares_xml_entities(laughs)
+    assert declares_xml_entities(XXE.decode().encode("utf-16"))  # multi-byte encodings use defusedxml
+    # A plain DOCTYPE without entities is fine, and so is article text that merely mentions <!ENTITY.
+    netscape = b'<?xml version="1.0"?><!DOCTYPE rss PUBLIC "-//Netscape//DTD RSS 0.91//EN" "x.dtd"><rss/>'
+    assert not declares_xml_entities(netscape)
+    assert not declares_xml_entities(RSS.replace(b"</description>", b"&lt;!ENTITY x&gt; <![CDATA[<!ENTITY y>]]></description>"))
+    utf16_feed = RSS.decode().replace('encoding="UTF-8"', 'encoding="UTF-16"').encode("utf-16")
+    assert len(parse_feed_bytes(utf16_feed, SRC)) == 1
+
+
 def test_extractor_strips_html_and_truncates():
     assert extract_from_html_snippet("<p>Hello <b>world</b></p>") == "Hello world"
     text = "\n".join(["Речення одне. Речення два."] * 10)
     assert len(truncate_paragraphs(text).split("\n")) == 3
     assert len(truncate_paragraphs("слово " * 300)) <= 701
+
+
+def test_extractor_snippet_drops_scripts_and_keeps_paragraphs():
+    html = (
+        "<script>var ad = 1;</script><style>p{color:red}</style><!-- tracking -->"
+        "<p><b>Київ</b>, 5 травня &amp; далі</p><p>Другий&nbsp;абзац<br/>рядок</p>"
+        '<img src="x.jpg">'
+    )
+    assert extract_from_html_snippet(html) == "Київ, 5 травня & далі\nДругий абзац\nрядок"
+    assert extract_from_html_snippet("&lt;p&gt;Подвійно екрановано&lt;/p&gt;") == "Подвійно екрановано"
+    assert extract_from_html_snippet(None) == ""
 
 
 async def test_fetch_article_text_respects_max_bytes():

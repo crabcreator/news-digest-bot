@@ -16,6 +16,7 @@ from db.models import utcnow
 from services.summarizer.formatter import render_digest, render_empty_digest
 from services.summarizer.fallback import FALLBACK_NOTICE, build_fallback_topics
 from services.summarizer.gemini_client import GeminiSummarizer, SummarizationError
+from services.summarizer.prompts import MAX_CONTEXT_ITEMS
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +99,10 @@ async def get_or_generate_digest(
         if cached:
             return DigestResult(cached.content, cached.id, True)
 
-        items = await crud.get_news_since(db, now_utc - timedelta(hours=profile.window_hours), cats, scope=scope)
+        # Only the newest MAX_CONTEXT_ITEMS reach the prompt, so don't load the rest of the window.
+        items = await crud.get_news_since(
+            db, now_utc - timedelta(hours=profile.window_hours), cats, limit=MAX_CONTEXT_ITEMS, scope=scope
+        )
         if not items:
             return DigestResult(render_empty_digest(target_date, profile.window_label, scope=scope), None, False)
 

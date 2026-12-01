@@ -1,5 +1,7 @@
 app = "news-digest-bot"
 primary_region = "fra"
+# Top-level key: a `[swap]` table is silently ignored, which left the VM with no swap at all.
+swap_size_mb = 512
 
 [build]
     dockerfile = "Dockerfile"
@@ -15,9 +17,6 @@ primary_region = "fra"
     GEMINI_MODEL = "gemini-3.5-flash"
     GEMINI_FALLBACK_MODEL = "gemini-flash-lite-latest"
     GEMINI_TIMEOUT_SECONDS = "25"
-
-[swap]
-    size_mb = 512
 
 [[vm]]
     cpu_kind = "shared"
