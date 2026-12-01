@@ -33,6 +33,7 @@ CATEGORIES: tuple[Category, ...] = (
     Category("politics", "Політика", "🏛"),
     Category("war", "Війна та фронт", "🪖"),
     Category("economy", "Економіка", "💰"),
+    Category("finance", "Фінанси", "📈"),
     Category("technology", "Технології", "💻"),
     Category("science", "Наука", "🔬"),
     Category("culture", "Культура", "🎭"),

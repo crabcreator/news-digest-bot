@@ -63,7 +63,7 @@ def settings_keyboard(user: User) -> InlineKeyboardMarkup:
     sections = InlineKeyboardBuilder()
     ua_count = len(user.category_list)
     world_status = "увімкнено ✅" if user.is_world_active else "вимкнено 🔕"
-    sections.button(text=f"🇺🇦 Новини України ({ua_count}/8)", callback_data=ActionCB(name="menu_ua"))
+    sections.button(text=f"🇺🇦 Новини України ({ua_count}/{len(CATEGORIES)})", callback_data=ActionCB(name="menu_ua"))
     sections.button(text=f"🌍 Світові новини ({world_status})", callback_data=ActionCB(name="menu_world"))
     sections.adjust(1)
     builder.attach(sections)

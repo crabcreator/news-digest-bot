@@ -22,11 +22,22 @@ _KEYWORDS: dict[str, tuple[str, ...]] = {
         "president", "minister", "parliament", "election", "government", "senate", "congress", "summit",
         "diplomat", "sanction", "white house",
     ),
+    # Economy is the macro picture (prices, budget, trade, monetary policy); finance is markets,
+    # banks, currencies and investing.
     "economy": (
-        "економ", "інфляц", "нбу", "курс долара", "гривн", "бюджет", "податк", "банк", "ввп", "експорт",
-        "імпорт", "ціни", "ціна", "тариф", "біржа", "інвестиц", "кредит", "борг", "мвф", "ринок",
+        "економ", "інфляц", "нбу", "гривн", "бюджет", "податк", "ввп", "експорт",
+        "імпорт", "ціни", "ціна", "тариф", "кредит", "борг", "мвф", "ринок",
         "зарплат", "пенсі",
-        "econom", "inflation", "central bank", "gdp", "market", "trade tariff", "interest rate", "stock market",
+        "econom", "inflation", "central bank", "gdp", "market", "trade tariff", "interest rate",
+    ),
+    "finance": (
+        # " банк" (word start) so that "павербанк" doesn't match; named banks are listed explicitly.
+        " банк", "приватбанк", "ощадбанк", "монобанк", "бірж", "валют", "курс долар", "курс євро", "обмінн",
+        "інвестиц", "інвестор", "фондов", "облігац", "овдп", "депозит", "іпотек", "страхов", "дивіденд",
+        "крипт", "біткоїн", "цінні папер", "цінних папер",
+        " stocks", "stock market", "share price", "wall street", "nasdaq", "s&p", "dow jones",
+        "investor", "investing", "bond yield", "crypto", "bitcoin", "dividend", "earnings", " ipo", "hedge fund",
+        "banking", " lender", "forex", "currenc", "exchange rate", "equities",
     ),
     "technology": (
         "технолог", "штучний інтелект", " ші ", "chatgpt", "openai", "google", "apple", "microsoft", "смартфон",
@@ -75,6 +86,22 @@ _TAG_MAP: dict[str, str] = {
     "science": "science",
     "culture": "culture",
     "showbiz": "showbiz",
+    # Section names of Економічна правда, which has no per-section feeds: its "Фінанси" section
+    # becomes finance, the business/infrastructure sections stay economy.
+    "фінанси": "finance",
+    "бізнес": "economy",
+    "новини компаній": "economy",
+    "інфраструктура": "economy",
+    "енергетика": "economy",
+    # English section tags (e.g. The Guardian).
+    "finance": "finance",
+    "money": "finance",
+    "markets": "finance",
+    "stock markets": "finance",
+    "banking": "finance",
+    "cryptocurrencies": "finance",
+    "business": "economy",
+    "economics": "economy",
 }
 
 _WORD_SPLIT = re.compile(r"\s+")

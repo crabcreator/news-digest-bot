@@ -40,7 +40,8 @@ class Settings(BaseSettings):
             FeedConfig(name="Суспільне", url="https://suspilne.media/rss/all.rss", scope="ua"),
             FeedConfig(name="BBC Україна", url="https://feeds.bbci.co.uk/ukrainian/rss.xml", scope="ua"),
             FeedConfig(name="Українська правда", url="https://www.pravda.com.ua/rss/", scope="ua"),
-            FeedConfig(name="Економічна правда", url="https://www.epravda.com.ua/rss/", default_category="economy", scope="ua"),
+            # No default category: the item's section tag routes it to finance or economy (see categorizer).
+            FeedConfig(name="Економічна правда", url="https://www.epravda.com.ua/rss/", scope="ua"),
             FeedConfig(name="Наука.ua", url="https://nauka.ua/rss", default_category="science", scope="ua"),
             FeedConfig(name="Читомо", url="https://chytomo.com/feed/", default_category="culture", scope="ua"),
             FeedConfig(name="Vertigo", url="https://vertigo.com.ua/feed/", default_category="culture", scope="ua"),
@@ -53,6 +54,7 @@ class Settings(BaseSettings):
             FeedConfig(name="The Guardian", url="https://www.theguardian.com/world/rss", scope="world"),
             FeedConfig(name="DW World", url="https://rss.dw.com/rdf/rss-en-world", scope="world"),
             FeedConfig(name="CNBC Economy", url="https://www.cnbc.com/id/20910258/device/rss/rss.html", default_category="economy", scope="world"),
+            FeedConfig(name="Yahoo Finance", url="https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EGSPC&region=US&lang=en-US", default_category="finance", scope="world"),
             FeedConfig(name="Nature News", url="https://www.nature.com/nature.rss", default_category="science", scope="world"),
             FeedConfig(name="Phys.org", url="https://phys.org/rss-feed/", default_category="science", scope="world"),
             FeedConfig(name="BBC Culture", url="https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml", default_category="culture", scope="world"),

@@ -26,7 +26,7 @@ from bot.keyboards.inline import (
 )
 from bot.keyboards.reply import BTN_NOW, BTN_SETTINGS, main_menu
 from bot.utils import ensure_user
-from core.categories import CATEGORY_BY_KEY, TECH_SUBCATEGORY_BY_KEY
+from core.categories import CATEGORIES, CATEGORY_BY_KEY, TECH_SUBCATEGORY_BY_KEY
 from core.config import Settings
 from db import crud
 from db.models import User
@@ -58,8 +58,8 @@ def settings_text(user: User) -> str:
         f"⏰ Час доставки: <b>{user.delivery_hour:02d}:{user.delivery_minute:02d}</b> ({html.escape(user.timezone)})\n"
         f"📬 Головний дайджест: <b>{status_ua}</b>\n"
         f"🌍 Світові новини: <b>{status_world}</b>\n\n"
-        f"🇺🇦 <b>Новини України:</b> {ua_count} з 8 тем\n"
-        f"🌍 <b>Світові новини:</b> {world_count} з 8 тем\n\n"
+        f"🇺🇦 <b>Новини України:</b> {ua_count} з {len(CATEGORIES)} тем\n"
+        f"🌍 <b>Світові новини:</b> {world_count} з {len(CATEGORIES)} тем\n\n"
         "Оберіть розділ тем або змініть час доставки:"
     )
 
@@ -67,7 +67,7 @@ def settings_text(user: User) -> str:
 def ua_categories_text(user: User) -> str:
     return (
         "🇺🇦 <b>Новини України</b>\n\n"
-        f"Обрано тем: <b>{len(user.category_list)}</b> з 8\n"
+        f"Обрано тем: <b>{len(user.category_list)}</b> з {len(CATEGORIES)}\n"
         "Натисніть на тему, щоб увімкнути або вимкнути її:"
     )
 
@@ -77,7 +77,7 @@ def world_categories_text(user: User) -> str:
     return (
         "🌍 <b>Світові новини</b>\n\n"
         f"Статус світового дайджесту: <b>{status}</b>\n"
-        f"Обрано тем: <b>{len(user.world_category_list)}</b> з 8\n"
+        f"Обрано тем: <b>{len(user.world_category_list)}</b> з {len(CATEGORIES)}\n"
         "Натисніть на тему, щоб увімкнути або вимкнути її:"
     )
 

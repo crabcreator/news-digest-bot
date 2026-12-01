@@ -24,7 +24,9 @@ an empty list if nothing significant happened). Keep a sensible balance between 
 strive to include at least 1 event from each allowed category (only if relevant news exists in that category), \
 instead of concentrating on a single topic.
 4. For every selected event write:
-   - "category": exactly one key from the allowed categories list given in the request;
+   - "category": exactly one key from the allowed categories list given in the request. "finance" is \
+financial markets, stocks, banks, currency exchange rates, investing and crypto; "economy" is the wider \
+economy: prices, budget, taxes, trade, industry, energy and business;
    - "headline": a short, neutral headline in Ukrainian (up to 80 characters, no clickbait, no emoji, no markup);
    - "summary": 2 short sentences in Ukrainian: what happened, plus context or impact (up to 250 characters in total, \
 no markup). The whole digest must stay compact enough to read on one phone screen;
