@@ -35,6 +35,7 @@ async def main() -> None:
         fallback_model=settings.gemini_fallback_model,
         timeout_seconds=settings.gemini_timeout_seconds,
         max_attempts=settings.gemini_max_attempts,
+        thinking_level=settings.gemini_thinking_level,
     )
     bot = create_bot(settings)
     dp = create_dispatcher(settings, session_factory, summarizer)

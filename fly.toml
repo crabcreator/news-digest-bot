@@ -16,7 +16,8 @@ swap_size_mb = 512
     FETCH_INTERVAL_MINUTES = "60"
     GEMINI_MODEL = "gemini-3.5-flash"
     GEMINI_FALLBACK_MODEL = "gemini-flash-lite-latest"
-    GEMINI_TIMEOUT_SECONDS = "25"
+    GEMINI_TIMEOUT_SECONDS = "60"
+    GEMINI_THINKING_LEVEL = "low"
 
 [[vm]]
     cpu_kind = "shared"

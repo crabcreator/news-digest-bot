@@ -166,7 +166,7 @@ async def get_or_generate_digest(
                 topics = await _generate_without_exclusions(
                     summarizer, items, cats, profile.window_hours, tech_subcategories, scope
                 )
-        except SummarizationError:
+        except SummarizationError as exc:
             # Gemini is down/overloaded: serve plain headlines instead of failing. Not cached, so the
             # next request tries Gemini again.
             fallback_topics = drop_repeated_topics(build_fallback_topics(items, cats), exclude_headlines)
@@ -175,7 +175,7 @@ async def get_or_generate_digest(
             )
             if fallback_text is None:
                 raise
-            logger.warning("Gemini unavailable; serving extractive fallback digest (key=%s)", key)
+            logger.warning("Gemini unavailable (%s); serving extractive fallback digest (key=%s)", exc, key)
             return DigestResult(fallback_text, None, False)
         if exclude_headlines:
             topics = drop_repeated_topics(topics, exclude_headlines)
