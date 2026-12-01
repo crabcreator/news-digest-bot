@@ -6,9 +6,9 @@ An asynchronous Telegram bot that aggregates news from official Ukrainian and in
 
 ## Features
 
-- **Dual-Scope Coverage (Ukraine & World):** Aggregates 23 curated Ukrainian and global media outlets, automatically translating and summarizing international news into fluent Ukrainian.
+- **Dual-Scope Coverage (Ukraine & World):** Aggregates 24 curated Ukrainian and global media outlets, automatically translating and summarizing international news into fluent Ukrainian.
 - **Smart AI Summarization:** Leverages Google Gemini to cluster related stories, eliminate clickbait, and produce 5–8 balanced topics with direct source links. Includes automatic failover to fallback models to prevent timeouts.
-- **Topic Personalization:** Supports 8 core categories (War, Politics, Economy, Technology, Science, Culture, Showbiz, Society) along with specialized technology subcategories.
+- **Topic Personalization:** Supports 9 core categories (War, Politics, Economy, Finance, Technology, Science, Culture, Showbiz, Society) along with specialized technology subcategories.
 - **Custom Scheduling & Timezones:** Delivers digests according to each user's chosen local time and timezone, alongside instant on-demand updates.
 - **Data Retention & Maintenance:** Automated background jobs clean up expired news and logs daily to keep the SQLite database lightweight and fast.
 - **Production-Ready Reliability:** Built-in Telegram rate-limit handling (`FloodWait`), automatic deactivation of inactive/blocked users, and healthcheck monitoring.
@@ -18,7 +18,8 @@ An asynchronous Telegram bot that aggregates news from official Ukrainian and in
 ## Curated RSS Sources
 
 - **🇺🇦 Ukrainian (11 feeds):** Суспільне, BBC Україна, Українська правда, Економічна правда, Наука.ua, Читомо, Vertigo, ТаблоID, Mezha.Media, AIN.UA, DOU.
-- **🌍 World (12 feeds):** BBC World, The Guardian, DW, CNBC, Nature, Phys.org, BBC Culture, Variety, The Verge, TechCrunch, Ars Technica, Wired.
+  Економічна правда is split by its own section tags: «Фінанси» goes to Finance, the rest to Economy.
+- **🌍 World (13 feeds):** BBC World, The Guardian, DW, CNBC, Yahoo Finance, Nature, Phys.org, BBC Culture, Variety, The Verge, TechCrunch, Ars Technica, Wired.
 
 > Feeds can be customized or extended without code changes via the `RSS_FEEDS` environment variable.
 
@@ -71,7 +72,7 @@ cp .env.example .env
 | `LOG_LEVEL` | No | Logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`) | `INFO` |
 | `FETCH_INTERVAL_MINUTES`| No | Periodic RSS fetch interval in minutes | `60` |
 | `ADMIN_IDS` | No | Comma-separated Telegram User IDs for `/stats` access | `""` |
-| `RSS_FEEDS` | No | Optional JSON list of custom feed sources | Defaults to all 23 feeds |
+| `RSS_FEEDS` | No | Optional JSON list of custom feed sources | Defaults to all 24 feeds |
 
 ---
 

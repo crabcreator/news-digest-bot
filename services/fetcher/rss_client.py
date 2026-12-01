@@ -67,7 +67,8 @@ DEFAULT_FEEDS: tuple[FeedSource, ...] = (
     FeedSource("Суспільне", "https://suspilne.media/rss/all.rss", scope="ua"),
     FeedSource("BBC Україна", "https://feeds.bbci.co.uk/ukrainian/rss.xml", scope="ua"),
     FeedSource("Українська правда", "https://www.pravda.com.ua/rss/", scope="ua"),
-    FeedSource("Економічна правда", "https://www.epravda.com.ua/rss/", default_category="economy", scope="ua"),
+    # No default category: the item's section tag routes it to finance or economy (see categorizer).
+    FeedSource("Економічна правда", "https://www.epravda.com.ua/rss/", scope="ua"),
     FeedSource("Наука.ua", "https://nauka.ua/rss", default_category="science", scope="ua"),
     FeedSource("Читомо", "https://chytomo.com/feed/", default_category="culture", scope="ua"),
     FeedSource("Vertigo", "https://vertigo.com.ua/feed/", default_category="culture", scope="ua"),
@@ -80,6 +81,7 @@ DEFAULT_FEEDS: tuple[FeedSource, ...] = (
     FeedSource("The Guardian", "https://www.theguardian.com/world/rss", scope="world"),
     FeedSource("DW World", "https://rss.dw.com/rdf/rss-en-world", scope="world"),
     FeedSource("CNBC Economy", "https://www.cnbc.com/id/20910258/device/rss/rss.html", default_category="economy", scope="world"),
+    FeedSource("Yahoo Finance", "https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EGSPC&region=US&lang=en-US", default_category="finance", scope="world"),
     FeedSource("Nature News", "https://www.nature.com/nature.rss", default_category="science", scope="world"),
     FeedSource("Phys.org", "https://phys.org/rss-feed/", default_category="science", scope="world"),
     FeedSource("BBC Culture", "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml", default_category="culture", scope="world"),

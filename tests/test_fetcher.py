@@ -156,6 +156,60 @@ def test_categorizer_english_keywords():
     assert infer_category("Hospital workers protest health policy after earthquake") == "society"
 
 
+def test_categorizer_finance():
+    # Економічна правда section tags: "Фінанси" is finance, business sections stay economy.
+    assert infer_category("Курс валют на 1 грудня", tags=["Фінанси"]) == "finance"
+    assert infer_category("Ford закриває завод", tags=["Бізнес"]) == "economy"
+    assert infer_category("x", tags=["Новини компаній"]) == "economy"
+    assert infer_category("x", tags=["Stock markets"]) == "finance"
+    # Keywords: markets, banks, currency and investing are finance; macro stays economy.
+    assert infer_category("Курс долара в обмінниках зріс") == "finance"
+    assert infer_category("Ощадбанк підвищив ставки за депозитами") == "finance"
+    assert infer_category("Bitcoin falls as Wall Street stocks slide") == "finance"
+    assert infer_category("Уряд ухвалив бюджет: дефіцит і податки зростуть") == "economy"
+    # Substrings that must not count as finance.
+    assert infer_category("Від павербанків до зарядних станцій") is None
+    assert infer_category("Stockholm hosts a jazz night") is None
+
+
+async def test_ingest_routes_epravda_sections(session, monkeypatch):
+    from sqlalchemy import select
+
+    from db.models import NewsItem
+    from services.fetcher import rss_client
+
+    ep = next(f for f in rss_client.DEFAULT_FEEDS if f.name == "Економічна правда")
+    assert ep.default_category is None
+    ep_rss = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>EP</title>
+<item><title>Курс валют: євро впав нижче 49 гривень</title>
+<link>https://epravda.com.ua/finances/kurs-1/</link><category>Фінанси</category>
+<pubDate>Tue, 01 Dec 2026 16:00:00 +0200</pubDate></item>
+<item><title>Ford більше не вироблятиме автомобілі в Німеччині</title>
+<link>https://epravda.com.ua/biznes/ford-2/</link><category>Бізнес</category>
+<pubDate>Tue, 01 Dec 2026 16:10:00 +0200</pubDate></item>
+</channel></rss>""".encode("utf-8")
+
+    async def fake_fetch_all(http, sources):
+        return parse_feed_bytes(ep_rss, ep)
+
+    async def fake_summary(http, url, snippet):
+        return ""
+
+    monkeypatch.setattr(rss_client, "fetch_all_feeds", fake_fetch_all)
+    monkeypatch.setattr(rss_client, "build_summary", fake_summary)
+
+    class DummyHttp:
+        async def close(self): ...
+
+    assert await ingest_feeds(session, [ep], http=DummyHttp()) == 2
+    categories = {n.url: n.category for n in (await session.scalars(select(NewsItem))).all()}
+    assert categories == {
+        "https://epravda.com.ua/finances/kurs-1/": "finance",
+        "https://epravda.com.ua/biznes/ford-2/": "economy",
+    }
+
+
 async def test_ingest_feeds_assigns_world_scope(session, monkeypatch):
     from sqlalchemy import select
     from db.models import NewsItem

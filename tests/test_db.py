@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 
+from core.categories import ALL_CATEGORY_KEYS
 from db import crud
 from db.models import utcnow
 
@@ -8,10 +9,10 @@ async def test_user_defaults_and_categories(session):
     user = await crud.get_or_create_user(session, 1, "nick", "Nikita")
     assert user.delivery_hour == 21 and user.delivery_minute == 0
     assert user.timezone == "Europe/Kyiv"
-    assert len(user.category_list) == 8 and user.categories == "all"
+    assert len(user.category_list) == len(ALL_CATEGORY_KEYS) and user.categories == "all"
 
     user = await crud.toggle_category(session, 1, "culture")
-    assert "culture" not in user.category_list and len(user.category_list) == 7
+    assert "culture" not in user.category_list and len(user.category_list) == len(ALL_CATEGORY_KEYS) - 1
     user = await crud.toggle_category(session, 1, "culture")
     assert user.categories == "all"
 
@@ -165,12 +166,12 @@ async def test_user_world_news_fields_and_toggle(session):
     user = await crud.get_or_create_user(session, 301)
     assert user.is_world_active is False
     assert user.world_categories == "all"
-    assert len(user.world_category_list) == 8
+    assert len(user.world_category_list) == len(ALL_CATEGORY_KEYS)
 
     # Toggle world category off
     user = await crud.toggle_world_category(session, 301, "showbiz")
     assert "showbiz" not in user.world_category_list
-    assert len(user.world_category_list) == 7
+    assert len(user.world_category_list) == len(ALL_CATEGORY_KEYS) - 1
 
     # Toggle world active
     await crud.set_world_active(session, 301, True)
@@ -213,3 +214,71 @@ async def test_sqlite_schema_migration_handles_existing_tables(session):
     news_cols = {row[1] for row in res.fetchall()}
     assert "scope" in news_cols
 
+
+
+async def test_schema_migration_marks_every_world_feed_as_world(session):
+    from sqlalchemy import select
+
+    from core.database import _migrate_sqlite_schema
+    from db.models import NewsItem
+    from services.fetcher.rss_client import DEFAULT_FEEDS
+
+    world_sources = [f.name for f in DEFAULT_FEEDS if f.scope == "world"]
+    assert "Yahoo Finance" in world_sources
+    now = utcnow()
+    # Rows ingested before the scope column existed default to "ua".
+    items = [crud.NewsItemData(f"https://x/{i}", "T", name, now, scope="ua") for i, name in enumerate(world_sources)]
+    assert await crud.add_news_items(session, items) == len(world_sources)
+
+    conn = await session.connection()
+    await conn.run_sync(_migrate_sqlite_schema)
+    await session.commit()
+    session.expire_all()
+    scopes = {n.source: n.scope for n in (await session.scalars(select(NewsItem))).all()}
+    assert scopes == {name: "world" for name in world_sources}
+
+
+async def test_finance_backfill_for_existing_users(session):
+    import json
+
+    from sqlalchemy import select, text
+
+    from core.database import _migrate_sqlite_schema
+    from db.models import User
+
+    all_but_finance = json.dumps([k for k in ALL_CATEGORY_KEYS if k != "finance"])
+    stored = {
+        1: ("all", "all"),  # "all" picks up new categories by itself
+        2: ('["war", "economy"]', '["economy"]'),  # follows economy -> finance added
+        3: ('["war"]', '["war", "culture"]'),  # opted out of economy -> left alone
+        4: ("economy,politics", "all"),  # legacy comma-separated value
+        5: (all_but_finance, all_but_finance),  # becomes the full set -> "all"
+    }
+    for user_id, (categories, world_categories) in stored.items():
+        user = await crud.get_or_create_user(session, user_id)
+        user.categories, user.world_categories = categories, world_categories
+    await session.commit()
+    # init_db has already migrated the empty database; simulate a database from before finance.
+    await session.execute(text("PRAGMA user_version = 0;"))
+
+    conn = await session.connection()
+    await conn.run_sync(_migrate_sqlite_schema)
+    await session.commit()
+    session.expire_all()
+
+    users = {u.id: u for u in (await session.scalars(select(User))).all()}
+    assert users[1].categories == "all" and users[1].world_categories == "all"
+    assert users[2].category_list == ["war", "economy", "finance"]
+    assert users[2].world_category_list == ["economy", "finance"]
+    assert users[3].categories == '["war"]' and users[3].world_categories == '["war", "culture"]'
+    assert users[4].category_list == ["politics", "economy", "finance"] and users[4].world_categories == "all"
+    assert users[5].categories == "all" and users[5].world_categories == "all"
+    assert (await session.execute(text("PRAGMA user_version;"))).scalar() == 1
+
+    # The backfill runs once: a user who later turns finance off keeps it off after a restart.
+    await crud.toggle_category(session, 2, "finance")
+    conn = await session.connection()
+    await conn.run_sync(_migrate_sqlite_schema)
+    await session.commit()
+    session.expire_all()
+    assert (await session.get(User, 2)).category_list == ["war", "economy"]

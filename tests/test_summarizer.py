@@ -254,6 +254,21 @@ def test_render_keeps_apostrophes_readable():
     assert "Прем'єр" in text and "&#x27;" not in text
 
 
+def test_render_and_prompt_include_finance():
+    from services.summarizer.prompts import build_user_prompt
+
+    items = [item(1, "economy"), item(2, "finance", source="Yahoo Finance"), item(3, "technology")]
+    topics = [
+        Topic(category="technology", headline="Чипи", summary="s", source_id=3),
+        Topic(category="finance", headline="S&P 500", summary="s", source_id=2),
+        Topic(category="economy", headline="Бюджет", summary="s", source_id=1),
+    ]
+    text = render_digest(topics, items, ALL, D)
+    assert "📈 <b>Фінанси</b>\n• <b>S&amp;P 500</b>" in text
+    assert text.index("Економіка") < text.index("Фінанси") < text.index("Технології")
+    assert "finance (Фінанси)" in build_user_prompt(items, ["economy", "finance"], 24)
+
+
 def test_empty_fallback_model_env_means_none(monkeypatch):
     from core.config import Settings
 

@@ -22,6 +22,7 @@ from bot.keyboards.inline import (
     ua_categories_keyboard,
     world_categories_keyboard,
 )
+from core.categories import ALL_CATEGORY_KEYS
 from core.config import Settings
 from db import crud
 from services import delivery
@@ -64,7 +65,7 @@ async def test_settings_keyboard_marks_selection(session):
     assert any(l.startswith("▫️") and "Культура" in l for l in ulabels)
     assert any("Наука" in l for l in ulabels)
     assert any("Шоу-бізнес" in l for l in ulabels)
-    assert sum(1 for l in ulabels if l.startswith("✅")) == 7
+    assert sum(1 for l in ulabels if l.startswith("✅")) == len(ALL_CATEGORY_KEYS) - 1
     assert all(len(b.callback_data.encode()) <= 64 for row in ukb.inline_keyboard for b in row)
 
 
@@ -384,3 +385,18 @@ async def test_cmd_now_delivers_world_digest_when_active(session, monkeypatch):
     assert send.await_count == 2
     assert send.await_args_list[0].args == (bot, 1, "DIGEST ua")
     assert send.await_args_list[1].args == (bot, 1, "DIGEST world")
+
+
+async def test_finance_category_in_ua_and_world_menus(session):
+    user = await crud.get_or_create_user(session, 1)
+    for keyboard in (ua_categories_keyboard(user), world_categories_keyboard(user)):
+        labels = [b.text for row in keyboard.inline_keyboard for b in row]
+        assert "✅ 📈 Фінанси" in labels
+
+    callback = MagicMock(from_user=MagicMock(id=1, username="u", first_name="n"), answer=AsyncMock(), message=None)
+    await settings_handlers.on_category_toggled(callback, CategoryCB(key="finance"), session, make_settings())
+    await settings_handlers.on_world_category_toggled(callback, WorldCategoryCB(key="finance"), session, make_settings())
+    await session.refresh(user)
+    assert "finance" not in user.category_list and "finance" not in user.world_category_list
+    assert "economy" in user.category_list
+    assert f"з {len(ALL_CATEGORY_KEYS)} тем" in settings_handlers.settings_text(user)
