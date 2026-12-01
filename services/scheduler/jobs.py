@@ -63,6 +63,88 @@ async def cleanup_old_data(
         return (0, 0, 0)
 
 
+# Digests are generated this long before delivery and cached (daily cache TTL is 60 min), so a slow
+# or failing Gemini call never delays sending, and a failed pre-generation leaves delivery a retry.
+PREGENERATE_LEAD = timedelta(minutes=10)
+
+
+def _ua_groups(users: list[User]) -> dict[tuple[str, str], list[User]]:
+    """Users with identical categories (and tech subcategories, and timezone) share one digest -> one Gemini call."""
+    groups: dict[tuple[str, str], list[User]] = defaultdict(list)
+    for user in users:
+        key = cache_key(user.category_list, "daily", tech_subcategories=user.tech_subcategory_list)
+        groups[(key, user.timezone)].append(user)
+    return groups
+
+
+def _world_groups(
+    users: list[User], ua_headlines: dict[int, tuple[str, ...]]
+) -> dict[tuple[str, str, tuple[str, ...]], list[User]]:
+    """World digests are shared only by users who also got the same Ukrainian headlines (exclusions)."""
+    groups: dict[tuple[str, str, tuple[str, ...]], list[User]] = defaultdict(list)
+    for user in users:
+        if not user.is_world_active:
+            continue
+        w_key = cache_key(
+            user.world_category_list, "daily", tech_subcategories=user.tech_subcategory_list, scope="world"
+        )
+        groups[(w_key, user.timezone, ua_headlines.get(user.id, ()))].append(user)
+    return groups
+
+
+async def pregenerate_scheduled_digests(
+    session_factory: SessionFactory,
+    summarizer: GeminiSummarizer,
+    now_utc: datetime | None = None,
+    lead: timedelta = PREGENERATE_LEAD,
+) -> int:
+    """Job (every minute): generate and cache the digests of users due in `lead`. Sends nothing.
+
+    Uses the delivery moment as `now`, so the cached digests carry the same date and cache keys
+    that `check_and_send_scheduled_digests` will look up. Returns the number of digests generated.
+    """
+    at_utc = (now_utc or utcnow()) + lead
+    try:
+        async with session_factory() as db:
+            due = await crud.get_due_users(db, at_utc)
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not query users for pre-generation")
+        return 0
+    if not due:
+        return 0
+
+    generated = 0
+    ua_headlines: dict[int, tuple[str, ...]] = {}
+    for (_, timezone), users in _ua_groups(due).items():
+        try:
+            async with session_factory() as db:
+                result = await get_or_generate_digest(
+                    db, summarizer, users[0].category_list, "daily", timezone, at_utc,
+                    tech_subcategories=users[0].tech_subcategory_list,
+                )
+        except Exception:  # noqa: BLE001 - delivery will retry and log the failure per user
+            logger.warning("Pre-generation of a digest failed; delivery will retry", exc_info=True)
+            continue
+        generated += result.digest_id is not None and not result.from_cache
+        for user in users:
+            ua_headlines[user.id] = result.headlines
+
+    for (_, timezone, exclude), users in _world_groups(due, ua_headlines).items():
+        try:
+            async with session_factory() as db:
+                result = await get_or_generate_digest(
+                    db, summarizer, users[0].world_category_list, "daily", timezone, at_utc,
+                    tech_subcategories=users[0].tech_subcategory_list, scope="world", exclude_headlines=exclude,
+                )
+        except Exception:  # noqa: BLE001
+            logger.warning("Pre-generation of a world digest failed; delivery will retry", exc_info=True)
+            continue
+        generated += result.digest_id is not None and not result.from_cache
+
+    logger.info("Pre-generated %d digest(s) for %d user(s) due at %s UTC", generated, len(due), at_utc.strftime("%H:%M"))
+    return generated
+
+
 async def check_and_send_scheduled_digests(
     bot: Bot,
     session_factory: SessionFactory,
@@ -87,11 +169,7 @@ async def check_and_send_scheduled_digests(
 
     logger.info("Delivering scheduled digests to %d user(s)", len(due))
 
-    # Users with identical categories (and tech subcategories, and timezone) share one digest -> one Gemini call.
-    groups: dict[tuple[str, str], list[User]] = defaultdict(list)
-    for user in due:
-        key = cache_key(user.category_list, "daily", tech_subcategories=user.tech_subcategory_list)
-        groups[(key, user.timezone)].append(user)
+    groups = _ua_groups(due)
 
     semaphore = asyncio.Semaphore(DELIVERY_CONCURRENCY)
     delivered = 0
@@ -137,15 +215,7 @@ async def check_and_send_scheduled_digests(
     world_due = [u for u in due if u.is_world_active]
     if world_due:
         logger.info("Delivering scheduled world digests to %d user(s)", len(world_due))
-        world_groups: dict[tuple[str, str, tuple[str, ...]], list[User]] = defaultdict(list)
-        for user in world_due:
-            w_key = cache_key(
-                user.world_category_list,
-                "daily",
-                tech_subcategories=user.tech_subcategory_list,
-                scope="world",
-            )
-            world_groups[(w_key, user.timezone, ua_headlines.get(user.id, ()))].append(user)
+        world_groups = _world_groups(world_due, ua_headlines)
 
         for (_, timezone, exclude), w_users in world_groups.items():
             try:

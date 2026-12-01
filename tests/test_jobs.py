@@ -146,7 +146,9 @@ async def test_scheduler_has_jobs():
     settings = Settings(bot_token="1:T", gemini_api_key="k", _env_file=None)
     scheduler = create_scheduler(settings, MagicMock(), MagicMock(), MagicMock())
     jobs_by_id = {j.id: j for j in scheduler.get_jobs()}
-    assert set(jobs_by_id) == {"fetch_rss", "send_digests", "cleanup_data"}
+    assert set(jobs_by_id) == {"fetch_rss", "send_digests", "pregenerate_digests", "cleanup_data"}
+    # A slow delivery minute must not make the next minute's users be skipped.
+    assert jobs_by_id["send_digests"].max_instances > 1
     # Regression: the startup fetch was skipped as "missed" when bot startup took >1s.
     assert jobs_by_id["fetch_rss"].misfire_grace_time >= 60
     sources = jobs_by_id["fetch_rss"].args[1]
@@ -178,3 +180,41 @@ async def test_scheduled_delivery_sends_world_digest_as_second_message(session_f
     world_calls = [k for k in summarizer.kwargs if k.get("scope") == "world"]
     assert len(world_calls) == 1 and world_calls[0]["exclude_headlines"] == ("H",)
 
+
+
+async def test_pregeneration_caches_digests_so_delivery_needs_no_gemini_call(session_factory):
+    await seed(session_factory, users=(1, 2))
+    async with session_factory() as db:
+        await crud.set_world_active(db, 1, True)
+        await crud.add_news_items(
+            db, [crud.NewsItemData("https://e.com/w1", "WT", "WorldSrc", DELIVERY_MOMENT - timedelta(hours=2), "war", "wx", scope="world")]
+        )
+    summarizer = FakeSummarizer()
+
+    generated = await jobs.pregenerate_scheduled_digests(
+        session_factory, summarizer, DELIVERY_MOMENT - jobs.PREGENERATE_LEAD
+    )
+    assert generated == 2 and summarizer.calls == 2  # one UA group + one world group, nothing sent
+
+    bot = make_bot()
+    sent = await jobs.check_and_send_scheduled_digests(bot, session_factory, summarizer, DELIVERY_MOMENT)
+    assert sent == 2 and bot.send_message.await_count == 3
+    assert summarizer.calls == 2  # delivery was served from the cache
+
+
+async def test_pregeneration_failure_leaves_delivery_a_retry(session_factory):
+    await seed(session_factory, users=(1,))
+    failing = FakeSummarizer(error=SummarizationError("down"))
+    # Gemini down: the fallback digest is not cached, so nothing is stored...
+    await jobs.pregenerate_scheduled_digests(session_factory, failing, DELIVERY_MOMENT - jobs.PREGENERATE_LEAD)
+    healthy = FakeSummarizer()
+    # ...and delivery asks Gemini again instead of reusing the headline-only fallback.
+    sent = await jobs.check_and_send_scheduled_digests(make_bot(), session_factory, healthy, DELIVERY_MOMENT)
+    assert sent == 1 and healthy.calls == 1
+
+
+async def test_pregeneration_ignores_users_not_due_soon(session_factory):
+    await seed(session_factory, users=(1,))
+    summarizer = FakeSummarizer()
+    assert await jobs.pregenerate_scheduled_digests(session_factory, summarizer, DELIVERY_MOMENT) == 0
+    assert summarizer.calls == 0
