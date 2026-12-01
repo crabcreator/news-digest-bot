@@ -203,6 +203,29 @@ async def test_service_expired_cache_regenerates(session):
     assert fake.calls == 2 and not r.from_cache
 
 
+async def test_service_loads_only_newest_context_items(session):
+    from services.summarizer.prompts import MAX_CONTEXT_ITEMS
+
+    now = utcnow()
+    await crud.add_news_items(
+        session,
+        [
+            crud.NewsItemData(f"https://e.com/{i}", f"T{i}", "Src", now - timedelta(minutes=i + 1), "war", "x")
+            for i in range(MAX_CONTEXT_ITEMS + 30)
+        ],
+    )
+    seen: list = []
+
+    class Capturing(FakeSummarizer):
+        async def generate_topics(self, items, categories, window_hours):
+            seen.extend(items)
+            return await super().generate_topics(items, categories, window_hours)
+
+    await get_or_generate_digest(session, Capturing(), ALL, "daily")
+    assert len(seen) == MAX_CONTEXT_ITEMS
+    assert seen[0].title == "T0"  # newest first
+
+
 async def test_service_no_categories_returns_notice(session):
     fake = FakeSummarizer()
     r = await get_or_generate_digest(session, fake, [], "daily")
