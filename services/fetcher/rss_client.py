@@ -4,6 +4,7 @@ import asyncio
 import logging
 import re
 from calendar import timegm
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -19,10 +20,10 @@ from db.crud import NewsItemData
 from db.models import utcnow
 from services.fetcher.categorizer import infer_category
 from services.fetcher.extractor import build_summary, extract_from_html_snippet
+from services.fetcher.http_client import FEED_ACCEPT, USER_AGENT, create_http_session
 
 logger = logging.getLogger(__name__)
 
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 MAX_FEED_BYTES = 5 * 1024 * 1024
 FEED_FETCH_CONCURRENCY = 6
 ENRICH_CONCURRENCY = 3  # each slot may hold an article page plus its lxml tree
@@ -155,9 +156,51 @@ def parse_feed_bytes(content: bytes, source: FeedSource) -> list[RawEntry]:
     return entries
 
 
-async def fetch_feed(http: aiohttp.ClientSession, source: FeedSource) -> list[RawEntry]:
-    async with http.get(source.url, timeout=aiohttp.ClientTimeout(total=20)) as resp:
-        resp.raise_for_status()
+# The UA is set per request too, so feeds identify honestly even on a caller-supplied session.
+FEED_HEADERS = {"User-Agent": USER_AGENT, "Accept": FEED_ACCEPT}
+FEED_TIMEOUT = aiohttp.ClientTimeout(total=20)
+FEED_MAX_ATTEMPTS = 3
+FEED_RETRY_BASE_DELAY = 2.0  # seconds, doubled on each further attempt
+FEED_MAX_RETRY_AFTER = 30.0
+# 403 is included because CDN bot checks are probabilistic: a blocked request often passes on retry.
+RETRYABLE_STATUSES = frozenset({403, 408, 425, 429, 500, 502, 503, 504})
+
+# Feed URL -> (ETag, Last-Modified) of its last 200 response, sent back as a conditional GET so an
+# unchanged feed costs the publisher (and us) a bodyless 304 instead of a full download and parse.
+_feed_validators: dict[str, tuple[str | None, str | None]] = {}
+
+
+class FeedHTTPError(Exception):
+    """Non-success HTTP status from a feed; a short message instead of aiohttp's full header dump."""
+
+    def __init__(self, url: str, status: int, headers: Mapping[str, str]) -> None:
+        self.url = url
+        self.status = status
+        self.server = headers.get("Server") or headers.get("X-Served-By") or "?"
+        self.retry_after = _parse_retry_after(headers.get("Retry-After"))
+        super().__init__(f"HTTP {status} from {urlsplit(url).netloc} (server: {self.server})")
+
+
+def _parse_retry_after(value: str | None) -> float | None:
+    if value and value.strip().isdigit():
+        return min(float(value.strip()), FEED_MAX_RETRY_AFTER)
+    return None
+
+
+async def _download_feed(http: aiohttp.ClientSession, source: FeedSource) -> bytes | None:
+    """GET the feed once. Returns None when the server answers 304 Not Modified."""
+    headers = dict(FEED_HEADERS)
+    etag, last_modified = _feed_validators.get(source.url, (None, None))
+    if etag:
+        headers["If-None-Match"] = etag
+    if last_modified:
+        headers["If-Modified-Since"] = last_modified
+
+    async with http.get(source.url, headers=headers, timeout=FEED_TIMEOUT) as resp:
+        if resp.status == 304 and (etag or last_modified):
+            return None
+        if resp.status != 200:
+            raise FeedHTTPError(source.url, resp.status, resp.headers)
         # StreamReader.read(n) may return a partial body, so read chunks until EOF (bounded).
         chunks: list[bytes] = []
         size = 0
@@ -166,7 +209,40 @@ async def fetch_feed(http: aiohttp.ClientSession, source: FeedSource) -> list[Ra
             if size > MAX_FEED_BYTES:
                 raise ValueError(f"Feed {source.name} exceeds {MAX_FEED_BYTES} bytes")
             chunks.append(chunk)
-        content = b"".join(chunks)
+        validators = (resp.headers.get("ETag"), resp.headers.get("Last-Modified"))
+    if any(validators):
+        _feed_validators[source.url] = validators
+    else:
+        _feed_validators.pop(source.url, None)
+    return b"".join(chunks)
+
+
+async def fetch_feed(http: aiohttp.ClientSession, source: FeedSource) -> list[RawEntry]:
+    """Fetch and parse one feed, retrying transient failures (incl. CDN 403s) with backoff."""
+    for attempt in range(1, FEED_MAX_ATTEMPTS + 1):
+        try:
+            content = await _download_feed(http, source)
+            break
+        except FeedHTTPError as exc:
+            if exc.status not in RETRYABLE_STATUSES or attempt == FEED_MAX_ATTEMPTS:
+                raise
+            error: Exception = exc
+            delay = exc.retry_after
+        except (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError, asyncio.TimeoutError) as exc:
+            if attempt == FEED_MAX_ATTEMPTS:
+                raise
+            error, delay = exc, None
+        if delay is None:
+            delay = FEED_RETRY_BASE_DELAY * 2 ** (attempt - 1)
+        logger.warning(
+            "Feed %s attempt %d/%d failed (%s); retrying in %.1fs",
+            source.name, attempt, FEED_MAX_ATTEMPTS, str(error) or repr(error), delay,
+        )
+        await asyncio.sleep(delay)
+
+    if content is None:
+        logger.debug("Feed %s not modified", source.name)
+        return []
     return await asyncio.to_thread(parse_feed_bytes, content, source)
 
 
@@ -182,7 +258,7 @@ async def fetch_all_feeds(http: aiohttp.ClientSession, sources: tuple[FeedSource
     entries: list[RawEntry] = []
     for source, result in zip(sources, results):
         if isinstance(result, BaseException):
-            logger.error("Feed %s failed: %r", source.name, result)
+            logger.error("Feed %s failed: %s", source.name, result if isinstance(result, FeedHTTPError) else repr(result))
             continue
         logger.info("Feed %s: %d entries", source.name, len(result))
         entries.extend(result)
@@ -196,7 +272,7 @@ async def ingest_feeds(
 ) -> int:
     """Fetch feeds and store unseen entries. Returns the number of newly inserted items."""
     own_http = http is None
-    http = http or aiohttp.ClientSession(headers={"User-Agent": USER_AGENT})
+    http = http or create_http_session()
     try:
         entries = await fetch_all_feeds(http, sources)
 

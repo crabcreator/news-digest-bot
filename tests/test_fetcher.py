@@ -273,3 +273,137 @@ async def test_ingest_feeds_skips_deep_extraction_for_old_entries(session, monke
     assert inserted == 2
     assert deep_called_urls == ["https://example.com/recent"]
 
+
+
+# --- Feed HTTP behaviour (honest UA, retries, conditional GET) against a local aiohttp server ---
+
+import aiohttp
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+
+CHROME_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+
+@pytest.fixture
+async def feed_http(monkeypatch):
+    """Start a local feed server driven by a list of (status, headers) responses; records request headers."""
+    from services.fetcher import rss_client
+
+    monkeypatch.setattr(rss_client, "_feed_validators", {})
+    monkeypatch.setattr(rss_client, "FEED_RETRY_BASE_DELAY", 0)
+    servers: list[TestServer] = []
+
+    async def start(responses: list[tuple[int, dict[str, str]]]):
+        seen: list[dict[str, str]] = []
+
+        async def handler(request: web.Request) -> web.Response:
+            seen.append(dict(request.headers))
+            status, headers = responses[min(len(seen), len(responses)) - 1]
+            body = RSS if status == 200 else b"Forbidden" if status == 403 else b""
+            return web.Response(status=status, body=body if status != 304 else None, headers=headers)
+
+        app = web.Application()
+        app.router.add_get("/rss", handler)
+        server = TestServer(app)
+        await server.start_server()
+        servers.append(server)
+        return FeedSource("Local", str(server.make_url("/rss"))), seen
+
+    yield start
+    for server in servers:
+        await server.close()
+
+
+async def test_fetch_feed_identifies_as_rss_reader_not_browser(feed_http):
+    from services.fetcher.rss_client import USER_AGENT, fetch_feed
+
+    source, seen = await feed_http([(200, {})])
+    # Even on a caller-supplied session with another UA, feeds go out with the bot's own identity.
+    async with aiohttp.ClientSession(headers={"User-Agent": CHROME_UA}) as http:
+        entries = await fetch_feed(http, source)
+
+    assert len(entries) == 1
+    assert seen[0]["User-Agent"] == USER_AGENT
+    assert "Chrome" not in seen[0]["User-Agent"] and "aiohttp" not in seen[0]["User-Agent"]
+    assert "application/rss+xml" in seen[0]["Accept"]
+
+
+async def test_fetch_feed_retries_intermittent_403(feed_http):
+    from services.fetcher.rss_client import fetch_feed
+
+    source, seen = await feed_http([(403, {"Server": "cloudflare"}), (200, {})])
+    async with aiohttp.ClientSession() as http:
+        entries = await fetch_feed(http, source)
+
+    assert len(seen) == 2
+    assert len(entries) == 1
+
+
+async def test_fetch_feed_gives_up_with_short_error(feed_http):
+    from services.fetcher.rss_client import FEED_MAX_ATTEMPTS, FeedHTTPError, fetch_feed
+
+    source, seen = await feed_http([(403, {"Server": "cloudflare"})])
+    async with aiohttp.ClientSession() as http:
+        with pytest.raises(FeedHTTPError) as exc_info:
+            await fetch_feed(http, source)
+
+    assert len(seen) == FEED_MAX_ATTEMPTS
+    assert exc_info.value.status == 403
+    assert str(exc_info.value).startswith("HTTP 403 from 127.0.0.1")
+    assert "cloudflare" in str(exc_info.value)
+
+
+async def test_fetch_feed_does_not_retry_404(feed_http):
+    from services.fetcher.rss_client import FeedHTTPError, fetch_feed
+
+    source, seen = await feed_http([(404, {})])
+    async with aiohttp.ClientSession() as http:
+        with pytest.raises(FeedHTTPError):
+            await fetch_feed(http, source)
+    assert len(seen) == 1
+
+
+async def test_fetch_feed_uses_conditional_get(feed_http):
+    from services.fetcher.rss_client import fetch_feed
+
+    validators = {"ETag": 'W/"v1"', "Last-Modified": "Tue, 01 Dec 2026 12:00:00 GMT"}
+    source, seen = await feed_http([(200, validators), (304, {})])
+    async with aiohttp.ClientSession() as http:
+        first = await fetch_feed(http, source)
+        second = await fetch_feed(http, source)
+
+    assert "If-None-Match" not in seen[0]
+    assert seen[1]["If-None-Match"] == 'W/"v1"'
+    assert seen[1]["If-Modified-Since"] == "Tue, 01 Dec 2026 12:00:00 GMT"
+    assert len(first) == 1
+    assert second == []
+
+
+async def test_resolver_prefers_ipv6(monkeypatch):
+    import socket
+    from aiohttp.resolver import ThreadedResolver
+    from services.fetcher.http_client import PreferIPv6Resolver
+
+    def result(family, host):
+        return {"hostname": "h", "host": host, "port": 443, "family": family, "proto": 0, "flags": 0}
+
+    async def fake_resolve(self, host, port=0, family=socket.AF_INET):
+        return [result(socket.AF_INET, "1.1.1.1"), result(socket.AF_INET6, "::1"), result(socket.AF_INET, "2.2.2.2")]
+
+    monkeypatch.setattr(ThreadedResolver, "resolve", fake_resolve)
+    hosts = [r["host"] for r in await PreferIPv6Resolver().resolve("h", 443, socket.AF_UNSPEC)]
+    assert hosts == ["::1", "1.1.1.1", "2.2.2.2"]
+
+
+async def test_http_session_uses_bot_ua_and_ipv6_first_resolver():
+    from services.fetcher.http_client import USER_AGENT, PreferIPv6Resolver, create_http_session
+
+    session = create_http_session()
+    try:
+        assert session.headers["User-Agent"] == USER_AGENT
+        assert "Mozilla" not in USER_AGENT and "aiohttp" not in USER_AGENT
+        assert isinstance(session.connector._resolver, PreferIPv6Resolver)
+        assert session.connector.use_dns_cache is False
+    finally:
+        await session.close()
