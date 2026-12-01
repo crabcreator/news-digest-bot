@@ -151,7 +151,7 @@ async def test_gemini_drops_a_model_with_client_error_and_retries_the_other(capl
     ])
     with caplog.at_level("WARNING"):
         assert len(await s.generate_topics([item(1)], ALL, 24)) == 1
-    assert [r["model"] for r in models.requests] == ["gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-3.5-flash"]
+    assert [r["model"] for r in models.requests] == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]
     assert "failed permanently: 404 model not found" in caplog.text
 
 
@@ -300,7 +300,7 @@ def test_empty_fallback_model_env_means_none(monkeypatch):
     from core.config import Settings
 
     s_default = Settings(bot_token="1:T", gemini_api_key="k", _env_file=None)
-    assert s_default.gemini_fallback_model == "gemini-flash-lite-latest"
+    assert s_default.gemini_fallback_model == "gemini-3.1-flash-lite"
     assert s_default.gemini_timeout_seconds == 60  # also Google's server-side deadline
     assert s_default.gemini_thinking_level == "low"
     monkeypatch.setenv("GEMINI_THINKING_LEVEL", "")

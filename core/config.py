@@ -23,9 +23,9 @@ class Settings(BaseSettings):
 
     bot_token: str = Field(..., description="Telegram Bot API token from @BotFather")
     gemini_api_key: str = Field(..., description="Google AI Studio API key")
-    gemini_model: str = "gemini-3.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     # Used on retries when the primary model is overloaded (503/504); empty disables it.
-    gemini_fallback_model: str | None = "gemini-flash-lite-latest"
+    gemini_fallback_model: str | None = "gemini-3.1-flash-lite"
     database_url: str = "sqlite+aiosqlite:///./data/news_bot.db"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 

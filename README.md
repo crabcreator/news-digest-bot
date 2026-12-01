@@ -44,7 +44,7 @@ An asynchronous Telegram bot that aggregates news from official Ukrainian and in
 - **Telegram Bot Framework:** `aiogram` (v3.x) with async routers, filters, and FSM.
 - **RSS Ingestion & Cleaning:** `aiohttp`, `feedparser`, `trafilatura`, `defusedxml`.
 - **Database:** SQLite with Write-Ahead Logging (`WAL` mode) via `SQLAlchemy 2.0` (async with `aiosqlite`).
-- **AI Summarization:** `google-genai` SDK with Gemini models (`gemini-3.5-flash`, `gemini-flash-lite-latest`).
+- **AI Summarization:** `google-genai` SDK with Gemini models (`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`).
 - **Scheduling:** `APScheduler` (`AsyncIOScheduler`) attached to the asyncio event loop.
 - **Configuration:** `pydantic-settings` with `.env` validation.
 - **Deployment:** Docker, Docker Compose, Multi-stage builds, non-root user.
@@ -65,8 +65,8 @@ cp .env.example .env
 | --- | --- | --- | --- |
 | `BOT_TOKEN` | **Yes** | Telegram Bot API token from [@BotFather](https://t.me/BotFather) | — |
 | `GEMINI_API_KEY` | **Yes** | Google Gemini API key from [Google AI Studio](https://aistudio.google.com/) | — |
-| `GEMINI_MODEL` | No | Primary Gemini model for summarization | `gemini-3.5-flash` |
-| `GEMINI_FALLBACK_MODEL` | No | Failover model used when primary is overloaded (503/504) | `gemini-flash-lite-latest` |
+| `GEMINI_MODEL` | No | Primary Gemini model for summarization | `gemini-3.5-flash-lite` |
+| `GEMINI_FALLBACK_MODEL` | No | Failover model used when primary is overloaded (503/504) | `gemini-3.1-flash-lite` |
 | `GEMINI_TIMEOUT_SECONDS`| No | Timeout per generation attempt (seconds); also sent to Google as the server-side deadline | `60` |
 | `GEMINI_THINKING_LEVEL` | No | Thinking depth for Gemini 3.5+: `minimal`, `low`, `medium`, `high`; empty = model default | `low` |
 | `DATABASE_URL` | No | SQLite database URL with async driver | `sqlite+aiosqlite:///./data/news_bot.db` |
