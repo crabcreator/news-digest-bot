@@ -401,3 +401,85 @@ def test_world_news_cache_key_and_headers():
 
     prompt_world = build_user_prompt([item(1, "war")], ["war"], 24, scope="world")
     assert "WORLD NEWS" in prompt_world
+
+
+# ------------------------------------------------------------------ UA / world deduplication
+
+
+def test_extract_headlines_reads_rendered_and_escaped_digest():
+    from services.summarizer.formatter import extract_headlines
+
+    items = [item(1), item(2, "economy")]
+    topics = [
+        Topic(category="war", headline="Удар <по> Києву & області", summary="С.", source_id=1),
+        Topic(category="economy", headline="НБУ зберіг ставку", summary="С.", source_id=2),
+    ]
+    text = render_digest(topics, items, ALL, D)
+    assert extract_headlines(text) == ["Удар <по> Києву & області", "НБУ зберіг ставку"]
+    assert extract_headlines(render_empty_digest(D)) == []
+
+
+def test_prompt_lists_covered_events_only_when_given():
+    from services.summarizer.prompts import build_user_prompt
+
+    plain = build_user_prompt([item(1)], ["war"], 24, scope="world")
+    assert "already received" not in plain
+    prompt = build_user_prompt([item(1)], ["war"], 24, scope="world", exclude_headlines=["Удар по Києву"])
+    assert "Do NOT select them again" in prompt and "- Удар по Києву" in prompt
+    assert prompt.index("Удар по Києву") < prompt.index("News items:")
+
+
+def test_drop_repeated_topics_is_strict():
+    from services.summarizer.digest_service import drop_repeated_topics
+
+    covered = ["Росія вночі атакувала Київ балістичними ракетами"]
+    repeat = Topic(category="war", headline="Росія атакувала Київ балістичними ракетами вночі", summary="С", source_id=1)
+    related = Topic(category="war", headline="Росія атакувала енергетику Одещини дронами", summary="С", source_id=2)
+    other = Topic(category="economy", headline="ЄС затвердив новий пакет допомоги", summary="С", source_id=3)
+    assert drop_repeated_topics([repeat, related, other], covered) == [related, other]
+    assert drop_repeated_topics([repeat], []) == [repeat]
+
+
+class WorldSummarizer:
+    """Returns the same event the Ukrainian digest already had, plus a different one."""
+
+    def __init__(self):
+        self.calls: list[dict] = []
+
+    async def generate_topics(self, items, categories, window_hours, **kwargs):
+        self.calls.append(kwargs)
+        return [
+            Topic(category="war", headline="Росія вночі атакувала Київ балістичними ракетами", summary="С", source_id=items[0].id),
+            Topic(category="war", headline="Саміт НАТО погодив новий оборонний план", summary="С", source_id=items[1].id),
+        ]
+
+
+async def seed_world(session):
+    now = utcnow()
+    await crud.add_news_items(
+        session,
+        [
+            crud.NewsItemData(f"https://w.com/{i}", f"W{i}", "BBC World", now - timedelta(hours=1), "war", "x", scope="world")
+            for i in range(2)
+        ],
+    )
+
+
+async def test_world_digest_skips_events_from_ukrainian_digest(session):
+    await seed_world(session)
+    fake = WorldSummarizer()
+    covered = ("Росія атакувала Київ балістичними ракетами вночі",)
+    r = await get_or_generate_digest(session, fake, ALL, "daily", scope="world", exclude_headlines=covered)
+    assert fake.calls[0]["exclude_headlines"] == covered  # the model is told what to skip...
+    assert "НАТО" in r.text and "Київ" not in r.text  # ...and a repeat that slips through is dropped
+    assert r.headlines == ("Саміт НАТО погодив новий оборонний план",)
+
+
+async def test_world_digest_cache_is_keyed_by_exclusions(session):
+    await seed_world(session)
+    fake = WorldSummarizer()
+    a = await get_or_generate_digest(session, fake, ALL, "daily", scope="world", exclude_headlines=("Подія А",))
+    b = await get_or_generate_digest(session, fake, ALL, "daily", scope="world", exclude_headlines=("Подія А",))
+    c = await get_or_generate_digest(session, fake, ALL, "daily", scope="world", exclude_headlines=("Подія Б",))
+    assert b.from_cache and b.digest_id == a.digest_id  # same exclusions share one generation
+    assert not c.from_cache and len(fake.calls) == 2  # different exclusions never reuse it

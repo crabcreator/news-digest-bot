@@ -18,9 +18,11 @@ DELIVERY_MOMENT = datetime(2026, 10, 22, 18, 0)
 class FakeSummarizer:
     def __init__(self, error=None):
         self.calls, self.error = 0, error
+        self.kwargs: list[dict] = []
 
-    async def generate_topics(self, items, categories, window_hours):
+    async def generate_topics(self, items, categories, window_hours, **kwargs):
         self.calls += 1
+        self.kwargs.append(kwargs)
         if self.error:
             raise self.error
         return [Topic(category="war", headline="H", summary="S", source_id=items[0].id)]
@@ -172,4 +174,7 @@ async def test_scheduled_delivery_sends_world_digest_as_second_message(session_f
     assert sent == 2  # 2 primary users served
     # Bot sent messages: User 1 got UA + World (2 messages), User 2 got UA (1 message) -> total 3 messages sent
     assert bot.send_message.await_count == 3
+    # The world digest is told which events the user already got in the Ukrainian one.
+    world_calls = [k for k in summarizer.kwargs if k.get("scope") == "world"]
+    assert len(world_calls) == 1 and world_calls[0]["exclude_headlines"] == ("H",)
 

@@ -62,13 +62,22 @@ class GeminiSummarizer:
         window_hours: int,
         tech_subcategories: Sequence[str] | None = None,
         scope: str = "ua",
+        exclude_headlines: Sequence[str] = (),
     ) -> list[Topic]:
-        """Cluster and summarize `items`. Retries transient failures up to `max_attempts` times."""
+        """Cluster and summarize `items`. Retries transient failures up to `max_attempts` times.
+
+        `exclude_headlines`: events the reader already got in another digest; the model skips them.
+        """
         if not items:
             return []
 
         prompt = build_user_prompt(
-            items, categories, window_hours, tech_subcategories=tech_subcategories, scope=scope
+            items,
+            categories,
+            window_hours,
+            tech_subcategories=tech_subcategories,
+            scope=scope,
+            exclude_headlines=exclude_headlines,
         )
         config = types.GenerateContentConfig(
             system_instruction=SYSTEM_INSTRUCTION,

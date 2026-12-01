@@ -95,6 +95,8 @@ async def check_and_send_scheduled_digests(
 
     semaphore = asyncio.Semaphore(DELIVERY_CONCURRENCY)
     delivered = 0
+    # Headlines each user got in the Ukrainian digest: their world digest must not repeat those events.
+    ua_headlines: dict[int, tuple[str, ...]] = {}
 
     async def send_to(user: User, text: str, digest_id: int | None) -> bool:
         async with semaphore:
@@ -127,13 +129,15 @@ async def check_and_send_scheduled_digests(
             logger.exception("Unexpected error while generating digest")
             continue
 
+        for user in users:
+            ua_headlines[user.id] = result.headlines
         results = await asyncio.gather(*(send_to(u, result.text, result.digest_id) for u in users))
         delivered += sum(results)
 
     world_due = [u for u in due if u.is_world_active]
     if world_due:
         logger.info("Delivering scheduled world digests to %d user(s)", len(world_due))
-        world_groups: dict[tuple[str, str], list[User]] = defaultdict(list)
+        world_groups: dict[tuple[str, str, tuple[str, ...]], list[User]] = defaultdict(list)
         for user in world_due:
             w_key = cache_key(
                 user.world_category_list,
@@ -141,9 +145,9 @@ async def check_and_send_scheduled_digests(
                 tech_subcategories=user.tech_subcategory_list,
                 scope="world",
             )
-            world_groups[(w_key, user.timezone)].append(user)
+            world_groups[(w_key, user.timezone, ua_headlines.get(user.id, ()))].append(user)
 
-        for (_, timezone), w_users in world_groups.items():
+        for (_, timezone, exclude), w_users in world_groups.items():
             try:
                 async with session_factory() as db:
                     w_result = await get_or_generate_digest(
@@ -155,6 +159,7 @@ async def check_and_send_scheduled_digests(
                         now_utc,
                         tech_subcategories=w_users[0].tech_subcategory_list,
                         scope="world",
+                        exclude_headlines=exclude,
                     )
             except SummarizationError:
                 logger.exception("World digest generation failed; %d user(s) skipped", len(w_users))

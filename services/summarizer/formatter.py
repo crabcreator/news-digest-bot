@@ -130,6 +130,15 @@ def render_empty_digest(target_date: date, window_label: str = "", scope: str = 
 
 
 _TAG_RE = re.compile(r"<[^>]+>")
+_HEADLINE_RE = re.compile(r"^• <b>(.+?)</b>$", re.MULTILINE)
+
+
+def extract_headlines(text: str) -> list[str]:
+    """Topic headlines of a rendered digest (see `_render_topic`), unescaped, in display order.
+
+    Works on cached digests too, which are stored only as rendered HTML.
+    """
+    return [html.unescape(h) for h in _HEADLINE_RE.findall(text)]
 
 
 def split_message(text: str, limit: int = TELEGRAM_SAFE_LIMIT) -> list[str]:

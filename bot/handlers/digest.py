@@ -72,6 +72,7 @@ async def cmd_now(
                     user.timezone,
                     tech_subcategories=user.tech_subcategory_list,
                     scope="world",
+                    exclude_headlines=result.headlines,
                 )
             await send_digest_text(bot, user.id, world_result.text)
         except Exception:
