@@ -54,6 +54,7 @@ def build_user_prompt(
     window_hours: int,
     tech_subcategories: Sequence[str] | None = None,
     scope: str = "ua",
+    exclude_headlines: Sequence[str] = (),
 ) -> str:
     allowed = ", ".join(f"{key} ({CATEGORY_BY_KEY[key].title})" for key in categories if key in CATEGORY_BY_KEY)
     lines = "\n".join(format_item(item) for item in items[:MAX_CONTEXT_ITEMS])
@@ -71,5 +72,12 @@ def build_user_prompt(
                 f'For the "technology" category, only include events from these specific fields: {sub_titles}. '
                 f'Do not include technology events from other fields.\n'
             )
+    if exclude_headlines:
+        covered = "\n".join(f"- {' '.join(h.split())}" for h in exclude_headlines)
+        prompt += (
+            "\nThe reader already received these events in their Ukrainian news digest. Do NOT select them again, "
+            "even if items here report the same event from another angle, source or language; pick other events:\n"
+            f"{covered}\n"
+        )
     prompt += f"\nNews items:\n{lines}"
     return prompt
