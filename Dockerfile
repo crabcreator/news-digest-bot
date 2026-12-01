@@ -15,8 +15,11 @@ RUN pip install -r requirements.txt
 # ---- Stage 2: minimal runtime image ----
 FROM python:3.11-slim AS runtime
 
+# MALLOC_ARENA_MAX: glibc creates a malloc arena per thread (asyncio.to_thread workers), which
+# inflates RSS and keeps freed memory after ingestion peaks; two arenas are plenty for this bot.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    MALLOC_ARENA_MAX=2 \
     PATH="/opt/venv/bin:$PATH"
 
 # Non-root user; /app/data is owned by it so the SQLite file (and WAL files) can be created.
