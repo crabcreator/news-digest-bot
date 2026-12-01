@@ -39,12 +39,12 @@ class GeminiSummarizer:
     def __init__(
         self,
         api_key: str,
-        model: str = "gemini-3.5-flash",
+        model: str = "gemini-3.5-flash-lite",
         timeout_seconds: int = 60,
         max_attempts: int = 3,
         client: genai.Client | None = None,
         backoff_base_seconds: float = 2.0,
-        fallback_model: str | None = "gemini-flash-lite-latest",
+        fallback_model: str | None = "gemini-3.1-flash-lite",
         thinking_level: str | None = None,
     ) -> None:
         # The SDK also sends this timeout to Google as X-Server-Timeout: the server aborts generation
